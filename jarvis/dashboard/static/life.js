@@ -49,7 +49,7 @@ async function loadMoney() {
 
 function renderMoneyTiles(money) {
   const tiles = [];
-  tiles.push(tile("This month", `${money.month_total.toLocaleString()} BTN`));
+  tiles.push(tile("This cycle", `${money.month_total.toLocaleString()} BTN`));
   if (money.gold) {
     tiles.push(tile("Gold (USD/oz)", `$${money.gold.price.toLocaleString()}`, money.gold.change_24h_pct));
   }

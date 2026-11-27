@@ -19,7 +19,7 @@ import pytesseract
 from PIL import Image, ImageOps
 
 import memory
-from config import DATA_DIR
+from config import BUDGET_CYCLE_START_DAY, DATA_DIR
 from store.db import get_connection
 
 logger = logging.getLogger(__name__)
@@ -634,8 +634,23 @@ def weekly_expense_summary(chat_id: str) -> dict:
     return {"total": sum(by_category.values()), "by_category": by_category}
 
 
+def budget_cycle(today: Optional[datetime.date] = None) -> tuple[datetime.date, datetime.date]:
+    """Return the (start, next_start) dates of the budget cycle containing `today`.
+
+    Cycles begin on BUDGET_CYCLE_START_DAY (salary day) rather than the 1st:
+    with a 27 start, 27 Nov - 26 Dec is one cycle. `next_start` is exclusive.
+    """
+    today = today or datetime.date.today()
+    start_month = today.replace(day=1)
+    if today.day < BUDGET_CYCLE_START_DAY:
+        start_month = (start_month - datetime.timedelta(days=1)).replace(day=1)
+    start = start_month.replace(day=BUDGET_CYCLE_START_DAY)
+    next_month = (start_month + datetime.timedelta(days=32)).replace(day=1)
+    return start, next_month.replace(day=BUDGET_CYCLE_START_DAY)
+
+
 def get_budget_summary(chat_id: str) -> dict:
-    """Return this calendar month's spend, budget, and category breakdown — structured.
+    """Return the current budget cycle's spend, budget, and category breakdown — structured.
 
     budget_status() (the bot's text wrapper) and the dashboard's /api/money
     both call this; the month-to-date SQL lives here exactly once.
@@ -651,7 +666,7 @@ def get_budget_summary(chat_id: str) -> dict:
           "by_category": [{"category": str, "total": float}, ...],  # highest spend first
         }
     """
-    month_start = datetime.date.today().replace(day=1).isoformat()
+    month_start = budget_cycle()[0].isoformat()
 
     with get_connection() as conn:
         row = conn.execute(
@@ -681,7 +696,7 @@ def get_budget_summary(chat_id: str) -> dict:
 
 
 def budget_status(chat_id: str = "", args: Optional[list[str]] = None) -> str:
-    """Report this calendar month's spend against the configured budget.
+    """Report the current budget cycle's spend against the configured budget.
 
     Args:
         chat_id: The owner to total expenses for.
@@ -691,9 +706,10 @@ def budget_status(chat_id: str = "", args: Optional[list[str]] = None) -> str:
         Spend total, and remaining/over-budget amount if a budget is set.
     """
     summary = get_budget_summary(chat_id)
-    month_name = datetime.date.today().strftime("%B")
+    cycle_start, next_cycle_start = budget_cycle()
+    cycle_label = f"{cycle_start:%d %b} - {next_cycle_start - datetime.timedelta(days=1):%d %b}"
     lines = [
-        f"{month_name}: {summary['total']:,.2f} BTN spent across "
+        f"{cycle_label}: {summary['total']:,.2f} BTN spent across "
         f"{summary['count']} expense{'s' if summary['count'] != 1 else ''}."
     ]
 

@@ -456,3 +456,8 @@ def validate_bot_config() -> list[str]:
             "python -c \"import secrets; print(secrets.token_hex(32))\""
         )
     return warnings
+
+# Day of the month the budget cycle starts on (salary day). A cycle runs from
+# this day through the day before it in the next month (27th -> 26th).
+# Capped at 28 so the day exists in every month, February included.
+BUDGET_CYCLE_START_DAY: int = min(28, max(1, int(os.environ.get("BUDGET_CYCLE_START_DAY", "27"))))

@@ -66,12 +66,22 @@ def test_budget_status_without_a_budget_set():
     assert "Budget:" not in result
 
 
-def test_budget_status_excludes_previous_month():
-    last_month = datetime.datetime.now().replace(day=1) - datetime.timedelta(days=1)
-    _insert_expense("owner", 999.0, "Food", last_month)
+def test_budget_status_excludes_previous_cycle():
+    cycle_start, _ = expenses.budget_cycle()
+    before_cycle = datetime.datetime.combine(cycle_start, datetime.time(12)) - datetime.timedelta(days=1)
+    _insert_expense("owner", 999.0, "Food", before_cycle)
 
     result = expenses.budget_status("owner")
     assert "0.00 BTN spent across 0 expenses" in result
+
+
+def test_budget_cycle_starts_on_salary_day():
+    d = datetime.date
+    assert expenses.budget_cycle(d(2026, 11, 27)) == (d(2026, 11, 27), d(2026, 12, 27))
+    assert expenses.budget_cycle(d(2026, 12, 26)) == (d(2026, 11, 27), d(2026, 12, 27))
+    assert expenses.budget_cycle(d(2026, 12, 27)) == (d(2026, 12, 27), d(2027, 1, 27))
+    assert expenses.budget_cycle(d(2027, 1, 5)) == (d(2026, 12, 27), d(2027, 1, 27))  # year rollover
+    assert expenses.budget_cycle(d(2026, 3, 1)) == (d(2026, 2, 27), d(2026, 3, 27))  # short February
 
 
 def test_get_budget_summary_structured():
