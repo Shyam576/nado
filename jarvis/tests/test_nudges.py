@@ -1,9 +1,9 @@
-"""tests/test_nudges.py — budget pacing, stale-task, and related-task nudges."""
+"""tests/test_nudges.py — budget pacing and evening expense nudges."""
 
 import datetime
 
 import memory
-from modules import execution, nudges, tasks
+from modules import nudges
 from store.db import get_connection
 
 
@@ -50,59 +50,3 @@ def test_evening_expense_nudge_only_when_nothing_logged_today():
 
     _insert_expense("owner", 50.0, datetime.datetime.now())
     assert nudges.evening_expense_nudge("owner") is None
-
-
-def test_stale_task_nudge_fires_once_per_task():
-    old = (datetime.datetime.now() - datetime.timedelta(days=6)).isoformat()
-    with get_connection() as conn:
-        conn.execute(
-            "INSERT INTO tasks (chat_id, title, status, created_at) VALUES (?, 'Old task', 'pending', ?)",
-            ("owner", old),
-        )
-
-    first = nudges.stale_task_nudge("owner")
-    assert first is not None
-    assert "Old task" in first
-
-    # Already nudged — should not repeat for the same task
-    assert nudges.stale_task_nudge("owner") is None
-
-
-def test_stale_task_nudge_silent_for_recent_tasks():
-    tasks.add_task("owner", ["Fresh", "task"])
-    assert nudges.stale_task_nudge("owner") is None
-
-
-def test_related_task_note_finds_matching_pending_task():
-    tasks.add_task("owner", ["Sell", "gold", "before", "Diwali"])
-
-    note = nudges.related_task_note("owner", "gold")
-    assert "Sell gold before Diwali" in note
-    assert note.startswith("\n\nRelated open task(s):")
-
-
-def test_related_task_note_empty_when_no_match():
-    tasks.add_task("owner", ["Buy", "groceries"])
-    assert nudges.related_task_note("owner", "gold") == ""
-
-
-def test_evening_review_nudge_fires_when_not_reviewed():
-    nudge = nudges.evening_review_nudge("owner")
-    assert nudge is not None
-    assert "evening review" in nudge
-
-
-def test_evening_review_nudge_silent_once_reviewed():
-    execution.submit_evening_review("owner", execution_score=7)
-    assert nudges.evening_review_nudge("owner") is None
-
-
-def test_no_priorities_nudge_fires_when_nothing_planned():
-    nudge = nudges.no_priorities_nudge("owner")
-    assert nudge is not None
-    assert "priorities" in nudge
-
-
-def test_no_priorities_nudge_silent_once_a_priority_exists():
-    execution.add_priority("owner", "Fix deployment")
-    assert nudges.no_priorities_nudge("owner") is None

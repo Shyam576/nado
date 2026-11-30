@@ -1,7 +1,7 @@
 """
 api/app.py — FastAPI application factory for the web dashboard.
 
-Runs in the same process as the Telegram/Discord transports (see
+Runs in the same process as the Discord transport (see
 main.py's _run_bot_transports) via uvicorn's ASGI server, not a separate
 LaunchAgent — one process, one place to restart, matching how the nightly
 backup task was integrated.
@@ -42,34 +42,10 @@ def create_app() -> FastAPI:
             return redirect
         return templates.TemplateResponse(request, "index.html", {"active_page": "home"})
 
-    @app.get("/today")
-    async def today_page(request: Request):
-        if (redirect := require_page_auth(request)) is not None:
-            return redirect
-        return templates.TemplateResponse(request, "today.html", {"active_page": "today"})
-
-    @app.get("/week")
-    async def week_page(request: Request):
-        if (redirect := require_page_auth(request)) is not None:
-            return redirect
-        return templates.TemplateResponse(request, "week.html", {"active_page": "week"})
-
-    @app.get("/progress")
-    async def progress_page(request: Request):
-        if (redirect := require_page_auth(request)) is not None:
-            return redirect
-        return templates.TemplateResponse(request, "progress.html", {"active_page": "progress"})
-
     @app.get("/life")
     async def life_page(request: Request):
         if (redirect := require_page_auth(request)) is not None:
             return redirect
         return templates.TemplateResponse(request, "life.html", {"active_page": "life"})
-
-    @app.get("/inbox")
-    async def inbox_page(request: Request):
-        if (redirect := require_page_auth(request)) is not None:
-            return redirect
-        return templates.TemplateResponse(request, "inbox.html", {"active_page": "inbox"})
 
     return app

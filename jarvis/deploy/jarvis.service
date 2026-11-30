@@ -22,7 +22,7 @@
 # deployment procedure for the exact commands that create these).
 
 [Unit]
-Description=Jarvis bot (Telegram/Discord + dashboard)
+Description=Jarvis bot (Discord + dashboard)
 After=network-online.target
 Wants=network-online.target
 

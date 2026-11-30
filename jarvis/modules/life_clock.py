@@ -1,6 +1,6 @@
 """
 modules/life_clock.py — "life passing by" counter for the dashboard landing
-page, plus the once-daily morning chat notification (bot/telegram_bot.py).
+page, plus the once-daily morning chat notification (bot/scheduler.py).
 
 No chat_id anywhere here — DATE_OF_BIRTH is a single, config-wide fact about
 the one owner of this bot (config.py), not per-chat data, same reasoning as
@@ -110,7 +110,7 @@ def _format_breakdown(b: dict) -> str:
 def describe_countdown() -> str:
     """Render today's life-clock snapshot as chat text (years/months/days only).
 
-    Used by the once-daily morning notification (bot/telegram_bot.py) — see
+    Used by the once-daily morning notification (bot/scheduler.py) — see
     the module docstring for why this doesn't need the dashboard's live
     hours/minutes/seconds precision.
 

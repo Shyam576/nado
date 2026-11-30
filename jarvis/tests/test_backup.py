@@ -45,12 +45,3 @@ def test_backup_db_prunes_beyond_retention_count(monkeypatch):
 
     remaining = sorted(p.name for p in backup_dir.glob("jarvis-*.db"))
     assert len(remaining) == 2
-
-
-def test_run_backup_reports_the_new_file(monkeypatch):
-    from modules import system
-
-    message = system.run_backup("owner", [])
-
-    assert "Backed up to" in message
-    assert "KB" in message

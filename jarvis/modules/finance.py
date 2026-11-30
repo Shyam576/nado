@@ -4,7 +4,7 @@ modules/finance.py — Gold price lookup and price-target alerting.
 Uses gold-api.com (free, no API key) for the live XAU/USD spot price.
 Price targets are stored via memory.set_preference so they survive restarts;
 the actual "alert once when target is reached" polling lives in
-bot/telegram_bot.py's job queue (see _check_gold_target), matching the
+bot/scheduler.py (see _check_gold_target), matching the
 pattern already used for reminder delivery.
 """
 
@@ -51,7 +51,7 @@ def gold_price(chat_id: str = "", args: Optional[list[str]] = None) -> str:
     """Return the current gold price, or set/clear a price-target alert.
 
     Args:
-        chat_id: The Telegram chat ID (used only for the 'target' subcommand).
+        chat_id: The owner's chat ID (used only for the 'target' subcommand).
         args: Optional subcommand — ["target", "<price>"] to set an alert
               threshold, or ["target", "clear"] to remove it. No args
               (or anything else) just reports the current price.

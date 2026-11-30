@@ -1,15 +1,13 @@
 """
 bot/discord_bot.py — Discord transport for Jarvis.
 
-Mirrors bot/telegram_bot.py's shape: authenticate, dispatch through
-bot.commands.dispatch() (shared with every other transport), fall through to
-the LLM chat path for anything else. Auth here is channel-scoped (matches the
+Authenticate, dispatch through bot.commands.dispatch(), try the expense/price
+intent router, and fall through to the LLM chat path for anything else. Auth here is channel-scoped (matches the
 channel ID you gave, not a personal-DM model) — only messages posted in an
 allowlisted channel are answered, everything else is silently ignored.
 
-Catch-up on reconnect: unlike Telegram (which queues missed updates
-server-side via getUpdates), Discord's gateway only pushes live events — a
-message sent while this process is offline (laptop asleep, network down)
+Catch-up on reconnect: Discord's gateway only pushes live events — a
+message sent while this process is offline (restart, network down)
 is NOT automatically redelivered on reconnect. To close that gap, on_ready
 scans each allowed channel's history back to the last message this bot
 actually processed (tracked via memory.py) and replays anything missed
@@ -20,14 +18,12 @@ Run with:  python main.py bot
 
 import asyncio
 import logging
-import os
 import tempfile
 from pathlib import Path
 
 import discord
 
 import memory
-import voice
 from bot import notifier
 from bot.commands import dispatch
 from brain import ask
@@ -38,7 +34,7 @@ from config import (
     DISCORD_TRUSTED_WEBHOOK_IDS,
     OWNER_ID,
 )
-from modules import expenses, intent, transcription
+from modules import expenses, intent
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +88,7 @@ async def _handle_receipt_image(message: discord.Message, attachment: discord.At
             caption = message.content.strip() or None
             # OCR + two local-LLM calls take several seconds of pure CPU work —
             # run off the event loop so it doesn't stall Discord's gateway
-            # heartbeat and Telegram polling, which share this same loop (see
+            # heartbeat and the scheduled jobs, which share this same loop (see
             # main.py's _run_bot_transports()).
             reply = await asyncio.to_thread(
                 expenses.add_expense_from_image, OWNER_ID, str(local_path), caption=caption
@@ -107,84 +103,12 @@ async def _handle_receipt_image(message: discord.Message, attachment: discord.At
         logger.exception("Failed to send Discord image reply: %s", exc)
 
 
-async def _handle_voice_attachment(
-    message: discord.Message, attachment: discord.Attachment, is_replay: bool = False
-) -> None:
-    """Transcribe an audio/voice attachment, then process the transcript like text.
-
-    Args:
-        message: The Discord message carrying the attachment.
-        attachment: The audio/voice attachment itself.
-        is_replay: False for a live message; True during catch-up replay —
-            see intent.route()'s docstring for what this changes.
-    """
-    logger.info("Received audio from Discord channel_id=%s: %s", message.channel.id, attachment.filename)
-
-    try:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            local_path = Path(tmp_dir) / attachment.filename
-            await attachment.save(local_path)
-            transcript = transcription.transcribe_audio_file(str(local_path))
-
-        if not transcript:
-            await message.channel.send("Couldn't make out any speech in that — try again?")
-            return
-
-        image_path = None
-        reply = dispatch(OWNER_ID, transcript, source="discord", source_message_id=str(message.id))
-        if reply is None:
-            routed = intent.route(OWNER_ID, transcript, allow_execution=not is_replay)
-            if routed is not None:
-                reply, image_path = routed.text, routed.image_path
-        if reply is None:
-            reply = ask(transcript)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Error handling Discord voice message: %s", exc)
-        await message.channel.send("Something went wrong processing that voice message.")
-        return
-
-    try:
-        chunks = _chunk(f"Heard: “{transcript}”\n\n{reply}")
-        if image_path:
-            await message.channel.send(chunks[0], file=discord.File(image_path))
-            chunks = chunks[1:]
-        for chunk in chunks:
-            await message.channel.send(chunk)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Failed to send Discord voice reply: %s", exc)
-
-    # Reply in kind: the user sent voice, so also speak the reply back, not
-    # just the transcript echo — mirrors the input modality instead of
-    # always forcing text-only replies for a voice conversation.
-    audio_path = None
-    try:
-        audio_path = voice.synthesize_to_file(reply)
-        if audio_path:
-            await message.channel.send(file=discord.File(audio_path))
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Failed to send Discord voice-note reply: %s", exc)
-    finally:
-        if audio_path:
-            try:
-                os.unlink(audio_path)
-            except OSError:
-                pass
-
-
-async def _process_message(message: discord.Message, client_user, is_replay: bool = False) -> None:
+async def _process_message(message: discord.Message, client_user) -> None:
     """Authenticate and handle one message — shared by live on_message and catch-up replay.
 
     Args:
         message: The Discord message to process.
         client_user: The bot's own user (to skip its own messages).
-        is_replay: False for a live message; True when this message is being
-            replayed during catch-up after a reconnect. Everything still
-            gets processed either way (expenses logged, tasks created,
-            etc.) — the one difference is that a replayed "yes"/"no" cannot
-            confirm a pending run_command/restart request, since that would
-            mean a stale confirmation pair sent while offline could silently
-            fire the moment the bot reconnects. See
-            command_confirmation.check()'s docstring for the full story.
     """
     if message.author == client_user:
         return
@@ -196,7 +120,7 @@ async def _process_message(message: discord.Message, client_user, is_replay: boo
         # screenshots) gets a narrower trust tier than the personal-user
         # check below: image-only receipt OCR, never command dispatch, intent
         # routing, or chat — so a leaked webhook URL can log a bogus expense
-        # at worst, not run a shell command or open an app.
+        # at worst.
         image_attachments = [
             a for a in message.attachments if (a.content_type or "").startswith("image/")
         ]
@@ -210,7 +134,7 @@ async def _process_message(message: discord.Message, client_user, is_replay: boo
     if message.author.id not in DISCORD_ALLOWED_USER_IDS:
         # Channel allowlisting alone is not authentication — any server member,
         # webhook, or bot posting in the channel would otherwise reach the
-        # laptop actions. Silently ignore non-owners.
+        # owner's commands. Silently ignore non-owners.
         logger.warning(
             "Ignored message from unauthorised Discord user_id=%s in channel_id=%s",
             message.author.id, message.channel.id,
@@ -224,26 +148,18 @@ async def _process_message(message: discord.Message, client_user, is_replay: boo
         await _handle_receipt_image(message, image_attachments[0])
         return
 
-    audio_attachments = [
-        a for a in message.attachments if (a.content_type or "").startswith("audio/")
-    ]
-    if audio_attachments:
-        await _handle_voice_attachment(message, audio_attachments[0], is_replay)
-        return
-
     text = message.content.strip()
     if not text:
         return
 
     logger.info("Received from Discord channel_id=%s: %s", message.channel.id, text)
 
-    image_path = None
     try:
-        reply = dispatch(OWNER_ID, text, source="discord", source_message_id=str(message.id))
+        reply = dispatch(OWNER_ID, text)
         if reply is None:
-            routed = intent.route(OWNER_ID, text, allow_execution=not is_replay)
+            routed = intent.route(OWNER_ID, text)
             if routed is not None:
-                reply, image_path = routed.text, routed.image_path
+                reply = routed.text
         if reply is None:
             reply = ask(text)
     except Exception as exc:  # noqa: BLE001
@@ -251,11 +167,7 @@ async def _process_message(message: discord.Message, client_user, is_replay: boo
         reply = "Something went wrong on my end. Give me a moment and try again."
 
     try:
-        chunks = _chunk(reply)
-        if image_path:
-            await message.channel.send(chunks[0], file=discord.File(image_path))
-            chunks = chunks[1:]
-        for chunk in chunks:
+        for chunk in _chunk(reply):
             await message.channel.send(chunk)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Failed to send Discord reply (len=%d): %s", len(reply), exc)
@@ -306,7 +218,7 @@ async def _catch_up_locked(client: discord.Client) -> None:
             logger.info("Catch-up: replaying %d missed message(s) in channel %s", len(missed), channel_id)
         for msg in missed:
             if last_seen:  # skip replay on the very first run — just establish the baseline
-                await _process_message(msg, client.user, is_replay=True)
+                await _process_message(msg, client.user)
             memory.set_preference(_last_seen_key(channel_id), str(msg.id))
 
         if not missed:

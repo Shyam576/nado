@@ -2,7 +2,7 @@
 api/auth.py — Single-password session auth for the web dashboard.
 
 Personal, single-user tool: the dashboard's auth boundary works the same
-way the Telegram/Discord allowlists do (config.py's "one shared secret
+way the Discord allowlists do (config.py's "one shared secret
 gates access") — a signed session cookie stands in for the chat_id/user_id
 allowlist check, since HTTP has no equivalent identity to check against.
 No user table, no password hashing library — comparable in scope to
