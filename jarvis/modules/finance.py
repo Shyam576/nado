@@ -238,6 +238,124 @@ def check_ter_targets() -> list[str]:
     return alerts
 
 
+# Multi-level TER/BTN crossing alerts. Unlike the one-shot buy/sell targets above,
+# a level here re-arms itself: it alerts each time the price crosses it, in either
+# direction. State per level is the side the price was last confirmed on.
+_TER_ALERT_LEVELS_KEY = "ter_alert_levels"
+# The price must move this fraction of the level (0.1%, ~0.11 BTN at a level of 110)
+# past it before the side flips, so a price hovering right at the level doesn't
+# alert on every poll.
+_TER_CROSSING_HYSTERESIS_FRACTION = 0.001
+_TER_ALERT_USAGE = "Usage: /ter alert add <price> | /ter alert list | /ter alert remove <price> | /ter alert clear"
+
+
+def _load_ter_alert_levels() -> list[dict]:
+    """Return the stored alert levels: [{"level": float, "side": "above"|"below"|None}, ...]."""
+    return list(memory.get_preference(_TER_ALERT_LEVELS_KEY, []) or [])
+
+
+def _side_of_level(price: float, level: float, previous_side: Optional[str]) -> Optional[str]:
+    """Return which side of `level` the price is on, ignoring moves inside the hysteresis band."""
+    margin = level * _TER_CROSSING_HYSTERESIS_FRACTION
+    if price >= level + margin:
+        return "above"
+    if price <= level - margin:
+        return "below"
+    return previous_side
+
+
+def ter_alert(chat_id: str = "", args: Optional[list[str]] = None) -> str:
+    """Add, list, remove or clear re-arming TER/BTN price-level alerts.
+
+    Each level alerts whenever the TER/BTN buy (ask) price — the one the
+    dashboard shows — crosses it, in either direction.
+
+    Args:
+        chat_id: Unused — kept for a consistent command-handler signature.
+        args: ["add", "<price>"], ["list"], ["remove", "<price>"], or ["clear"].
+
+    Returns:
+        A confirmation, the list of levels, or a usage string.
+    """
+    args = args or []
+    if not args:
+        return _TER_ALERT_USAGE
+
+    action = args[0].lower()
+    levels = _load_ter_alert_levels()
+
+    if action == "list":
+        if not levels:
+            return "No TER price-level alerts set."
+        lines = [f"  {entry['level']:,.2f}" for entry in sorted(levels, key=lambda e: e["level"])]
+        return "TER/BTN alert levels:\n" + "\n".join(lines)
+
+    if action == "clear":
+        memory.set_preference(_TER_ALERT_LEVELS_KEY, [])
+        return "All TER price-level alerts cleared."
+
+    if action not in ("add", "remove") or len(args) < 2:
+        return _TER_ALERT_USAGE
+
+    try:
+        level = float(args[1])
+    except ValueError:
+        return _TER_ALERT_USAGE
+    if level <= 0:
+        return "Alert level must be positive."
+
+    if action == "remove":
+        remaining = [entry for entry in levels if entry["level"] != level]
+        if len(remaining) == len(levels):
+            return f"No alert set at {level:,.2f}."
+        memory.set_preference(_TER_ALERT_LEVELS_KEY, remaining)
+        return f"Removed the TER/BTN alert at {level:,.2f}."
+
+    if any(entry["level"] == level for entry in levels):
+        return f"There's already an alert at {level:,.2f}."
+
+    # Record which side the price is on now so the first alert fires on a real
+    # crossing. If the price can't be fetched, the next check sets the baseline.
+    side = None
+    prices = _fetch_ter_prices()
+    btn = prices.get("TERBTN") if prices else None
+    if btn is not None:
+        side = _side_of_level(btn["ask_price"] / _TER_PRICE_SCALE, level, None)
+
+    levels.append({"level": level, "side": side})
+    memory.set_preference(_TER_ALERT_LEVELS_KEY, levels)
+    return f"I'll alert you each time TER/BTN crosses {level:,.2f}, in either direction."
+
+
+def check_ter_level_crossings() -> list[str]:
+    """Check every stored TER/BTN alert level and report the ones just crossed.
+
+    Returns:
+        One alert message per level crossed since the last check (usually 0).
+    """
+    levels = _load_ter_alert_levels()
+    if not levels:
+        return []
+
+    prices = _fetch_ter_prices()
+    btn = prices.get("TERBTN") if prices else None
+    if btn is None:
+        return []
+
+    price = btn["ask_price"] / _TER_PRICE_SCALE
+    alerts: list[str] = []
+    for entry in levels:
+        previous_side = entry.get("side")
+        side = _side_of_level(price, entry["level"], previous_side)
+        if previous_side is not None and side != previous_side:
+            direction = "above" if side == "above" else "below"
+            alerts.append(f"TER/BTN crossed {direction} {entry['level']:,.2f} — now {price:,.2f}.")
+        entry["side"] = side
+
+    memory.set_preference(_TER_ALERT_LEVELS_KEY, levels)
+    return alerts
+
+
 def _format_ter_line(symbol: str, currency: str, prices: dict) -> Optional[str]:
     """Format one TER product's ask/bid line, or None if missing from `prices`."""
     entry = prices.get(symbol)

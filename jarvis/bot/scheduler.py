@@ -7,7 +7,7 @@ Runs inside the bot's asyncio loop (see main.py's _run_bot_transports()).
 
 Jobs:
   - hourly gold/TER price snapshot (feeds the 24h change on the dashboard)
-  - gold and TER price-target alerts
+  - gold and TER price-target alerts, plus re-arming TER level-crossing alerts
   - hourly budget-pacing check (alerts once per threshold per budget cycle)
   - 9 PM "no expenses logged today" nudge
   - 8 AM life-clock notification
@@ -44,6 +44,8 @@ async def _check_gold_target() -> None:
 
 async def _check_ter_targets() -> None:
     for alert in await asyncio.to_thread(finance.check_ter_targets):
+        await notifier.broadcast(alert)
+    for alert in await asyncio.to_thread(finance.check_ter_level_crossings):
         await notifier.broadcast(alert)
 
 

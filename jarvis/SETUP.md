@@ -12,8 +12,10 @@ dashboard landing page.
   cycle runs **27th to 26th** (salary day). Override the start day with
   `BUDGET_CYCLE_START_DAY` (1–28). You get an alert at 80% and 100%, once per
   cycle, plus a 9 PM nudge if nothing was logged that day.
-- **Prices** — `/ter`, `/gold`, and `/ter target buy|sell <price>` /
-  `/gold target <price>` for alerts. Shown on the dashboard Money page.
+- **Prices** — `/ter` and `/gold`, shown on the dashboard Money page.
+  `/ter alert add <price>` (also `list`, `remove <price>`, `clear`) alerts every
+  time TER/BTN crosses a level, in either direction, and re-arms itself.
+  `/ter target buy|sell <price>` and `/gold target <price>` are one-shot alerts.
 - **Life clock** — dashboard landing page, plus an 8 AM Discord message.
 
 Run `/help` in Discord for the full command list.

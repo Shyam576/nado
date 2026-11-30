@@ -12,9 +12,11 @@ from modules import expenses, finance
 
 
 def _handle_ter(chat_id: str, args: list[str]) -> str:
-    """Route /ter subcommands: price lookup (default), or target buy/sell/clear."""
+    """Route /ter subcommands: price lookup (default), target buy/sell/clear, or alert add/list/remove/clear."""
     if args and args[0].lower() == "target":
         return finance.ter_target(chat_id, args[1:])
+    if args and args[0].lower() == "alert":
+        return finance.ter_alert(chat_id, args[1:])
     return finance.ter_price(chat_id, args)
 
 
@@ -40,7 +42,10 @@ HELP_TEXT: dict[str, str] = {
     "/budget": "/budget | /budget set <amount> — check or set your monthly budget (cycle runs 27th to 26th)",
     "/categories": "/categories — list all expense categories",
     "/gold": "/gold | /gold target <price> — gold price, or set a price alert",
-    "/ter": "/ter | /ter target buy|sell <price> — TER price, or set a buy/sell alert",
+    "/ter": (
+        "/ter | /ter alert add <price> | list | remove <price> | clear — TER price, or alerts each time "
+        "TER/BTN crosses a level | /ter target buy|sell <price> — one-shot buy/sell alert"
+    ),
     "/help": "/help — show this list",
     "(photo)": "Post a payment screenshot — it's OCR'd and logged as an expense",
 }

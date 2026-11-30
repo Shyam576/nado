@@ -135,3 +135,96 @@ def test_get_price_ticker_handles_total_fetch_failure(monkeypatch):
 
     ticker = finance.get_price_ticker()
     assert ticker == {"gold": None, "ter": {"usd": None, "inr": None, "btn": None}}
+
+
+# --- Multi-level TER/BTN crossing alerts ------------------------------------
+
+
+def _set_ter_ask(monkeypatch, ask: float) -> None:
+    """Make the TER API report this BTN ask price (scaled x10,000 like the real API)."""
+    monkeypatch.setattr(finance, "_fetch_ter_prices", lambda: _fake_ter_prices(int(ask * 10_000), int(ask * 10_000)))
+
+
+def test_ter_alert_add_list_remove_clear(monkeypatch):
+    _set_ter_ask(monkeypatch, 110.0)
+    assert "No TER price-level alerts" in finance.ter_alert("owner", ["list"])
+
+    assert "crosses 120.00" in finance.ter_alert("owner", ["add", "120"])
+    finance.ter_alert("owner", ["add", "100"])
+    listing = finance.ter_alert("owner", ["list"])
+    assert listing.index("100.00") < listing.index("120.00")  # sorted ascending
+
+    assert "already an alert" in finance.ter_alert("owner", ["add", "120"])
+    assert "Removed" in finance.ter_alert("owner", ["remove", "120"])
+    assert "No alert set at 120.00" in finance.ter_alert("owner", ["remove", "120"])
+
+    finance.ter_alert("owner", ["clear"])
+    assert "No TER price-level alerts" in finance.ter_alert("owner", ["list"])
+
+
+def test_ter_alert_rejects_invalid_input(monkeypatch):
+    _set_ter_ask(monkeypatch, 110.0)
+    assert "Usage" in finance.ter_alert("owner", [])
+    assert "Usage" in finance.ter_alert("owner", ["add"])
+    assert "Usage" in finance.ter_alert("owner", ["add", "abc"])
+    assert "positive" in finance.ter_alert("owner", ["add", "-5"])
+    assert "Usage" in finance.ter_alert("owner", ["bogus", "5"])
+
+
+def test_level_crossing_fires_in_both_directions_and_rearms(monkeypatch):
+    _set_ter_ask(monkeypatch, 110.0)
+    finance.ter_alert("owner", ["add", "112"])  # price starts below the level
+
+    _set_ter_ask(monkeypatch, 111.0)
+    assert finance.check_ter_level_crossings() == []  # still below, no alert
+
+    _set_ter_ask(monkeypatch, 113.0)
+    up = finance.check_ter_level_crossings()
+    assert len(up) == 1 and "crossed above 112.00" in up[0] and "113.00" in up[0]
+    assert finance.check_ter_level_crossings() == []  # same side — no repeat
+
+    _set_ter_ask(monkeypatch, 111.0)
+    down = finance.check_ter_level_crossings()
+    assert len(down) == 1 and "crossed below 112.00" in down[0]
+
+    _set_ter_ask(monkeypatch, 113.0)  # re-armed: crosses up again
+    assert len(finance.check_ter_level_crossings()) == 1
+
+
+def test_level_crossing_ignores_noise_inside_the_hysteresis_band(monkeypatch):
+    _set_ter_ask(monkeypatch, 110.0)
+    finance.ter_alert("owner", ["add", "112"])
+
+    _set_ter_ask(monkeypatch, 112.05)  # within 0.1% (~0.11) of the level
+    assert finance.check_ter_level_crossings() == []
+    _set_ter_ask(monkeypatch, 111.95)
+    assert finance.check_ter_level_crossings() == []
+
+
+def test_level_crossing_tracks_several_levels_independently(monkeypatch):
+    _set_ter_ask(monkeypatch, 105.0)
+    finance.ter_alert("owner", ["add", "108"])
+    finance.ter_alert("owner", ["add", "112"])
+
+    _set_ter_ask(monkeypatch, 113.0)  # jumps over both levels
+    alerts = finance.check_ter_level_crossings()
+    assert len(alerts) == 2
+    assert any("108.00" in a for a in alerts) and any("112.00" in a for a in alerts)
+
+
+def test_level_added_while_price_unavailable_sets_baseline_without_alerting(monkeypatch):
+    monkeypatch.setattr(finance, "_fetch_ter_prices", lambda: None)
+    finance.ter_alert("owner", ["add", "112"])
+
+    _set_ter_ask(monkeypatch, 113.0)
+    assert finance.check_ter_level_crossings() == []  # first reading is the baseline
+    _set_ter_ask(monkeypatch, 111.0)
+    assert len(finance.check_ter_level_crossings()) == 1
+
+
+def test_level_crossing_noop_without_levels_or_price(monkeypatch):
+    assert finance.check_ter_level_crossings() == []
+    _set_ter_ask(monkeypatch, 110.0)
+    finance.ter_alert("owner", ["add", "112"])
+    monkeypatch.setattr(finance, "_fetch_ter_prices", lambda: None)
+    assert finance.check_ter_level_crossings() == []
